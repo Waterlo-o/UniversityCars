@@ -1,271 +1,259 @@
-import { useEffect, useState } from 'react';
-import { useParams, Link, useNavigate } from 'react-router';
-import axios from 'axios';
-import type { Car } from '../models/Car';
-import { FuelTypeLabels, BodyTypeLabels } from '../models/Car';
-import { getCarById, deleteCar } from '../services/carService';
-import { useCarUiStore } from '../store/useCarUiStore';
-import { useAuthStore } from '../store/useAuthStore';
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useParams } from "react-router";
+import { getCarById, deleteCarPhoto } from "../services/carService";
+import { queryKeys } from "../queries/queryKeys";
+import { useAuthStore } from "../store/useAuthStore";
+import { useCarUiStore } from "../store/useCarUiStore";
+import { bodyTypeNames, fuelTypeNames } from "../models/Car";
+import CarPhotoUpload from "../components/CarPhotoUpload";
 
 export default function CarDetailsPage() {
-  const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
+  const { id } = useParams();
+  const carId = id ?? "";
 
-  const [car, setCar] = useState<Car | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-
+  const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
+  const isAdmin = user?.roles.includes("Admin") ?? false;
 
-  const favoriteCarIds = useCarUiStore((state) =>
-    user ? state.favoriteCarIdsByUser[user.id] ?? [] : [],
+  const favoriteCarIdsByUser = useCarUiStore(
+    (state) => state.favoriteCarIdsByUser,
   );
   const toggleFavorite = useCarUiStore((state) => state.toggleFavorite);
-  const removeFavorite = useCarUiStore((state) => state.removeFavorite);
+  const favoriteCarIds = user ? (favoriteCarIdsByUser[user.id] ?? []) : [];
 
-  const isAdmin = user?.roles.includes('Admin') ?? false;
+  const {
+    data: car,
+    isPending,
+    isError,
+    error,
+  } = useQuery({
+    queryKey: queryKeys.car(carId),
+    queryFn: ({ signal }) => getCarById(carId, signal),
+    enabled: Boolean(id),
+  });
 
-  useEffect(() => {
-    if (!id) {
-      return;
-    }
+  const deletePhotoMutation = useMutation({
+    mutationFn: (photoId: string) => deleteCarPhoto(carId, photoId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.car(carId),
+      });
+    },
+  });
 
-    const controller = new AbortController();
-
-    async function loadCar() {
-      try {
-        setIsLoading(true);
-        setError(null);
-        const data = await getCarById(id!, controller.signal);
-        setCar(data);
-      } catch (caughtError) {
-        if (axios.isCancel(caughtError)) {
-          return;
-        }
-
-        if (caughtError instanceof Error) {
-          setError(caughtError.message);
-        } else {
-          setError('Nie udalo sie pobrac szczegolow.');
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    loadCar();
-
-    return () => {
-      controller.abort();
-    };
-  }, [id]);
-
-  async function handleDelete() {
-    if (!car) return;
-
-    const confirmed = window.confirm('Czy na pewno chcesz usunąć ten samochód?');
-    if (!confirmed) return;
-
-    try {
-      await deleteCar(car.id);
-      if (user) {
-        removeFavorite(user.id, car.id);
-      }
-      navigate('/cars');
-    } catch (caughtError) {
-      alert(
-        caughtError instanceof Error
-          ? caughtError.message
-          : 'Błąd podczas usuwania',
-      );
-    }
+  if (!id) {
+    return (
+      <section className="container py-4">
+        <h1>Błąd</h1>
+        <p className="alert alert-danger">Brak identyfikatora samochodu.</p>
+        <Link className="btn btn-secondary" to="/cars">
+          Wróć do listy
+        </Link>
+      </section>
+    );
   }
 
-  if (isLoading) {
+  if (isPending) {
     return (
-      <div className="page-container">
-        <div className="status-box loading">
-          <p>Ładowanie szczegółów samochodu...</p>
-        </div>
+      <div className="container py-4">
+        <p className="alert alert-info">Ładowanie samochodu...</p>
       </div>
     );
   }
 
-  if (error || !car) {
+  if (isError) {
     return (
-      <div className="page-container">
-        <div className="status-box error">
-          <p>{error ?? 'Nie znaleziono samochodu'}</p>
-          <Link to="/cars" className="btn btn-primary">
-            Wróć do listy samochodów
-          </Link>
-        </div>
-      </div>
+      <section className="container py-4">
+        <h1>Błąd</h1>
+        <p className="alert alert-danger">{error.message}</p>
+        <Link className="btn btn-secondary" to="/cars">
+          Wróć do listy
+        </Link>
+      </section>
+    );
+  }
+
+  if (!car) {
+    return (
+      <section className="container py-4">
+        <h1>Nie znaleziono samochodu</h1>
+        <Link className="btn btn-secondary" to="/cars">
+          Wróć do listy
+        </Link>
+      </section>
     );
   }
 
   const isFavorite = favoriteCarIds.includes(car.id);
-  const formattedDate = car.productionDate
-    ? new Date(car.productionDate).toLocaleDateString('pl-PL')
-    : '-';
+  const mainPhoto = car.photos.find((photo) => photo.isMain) ?? car.photos[0];
+
+  function handleDeletePhoto(photoId: string) {
+    const confirmed = window.confirm("Czy na pewno chcesz usunąć to zdjęcie?");
+    if (!confirmed) {
+      return;
+    }
+    deletePhotoMutation.mutate(photoId);
+  }
 
   return (
-    <div className="page-container">
-      <div className="details-card">
-        <div className="details-header">
-          <div>
-            <h2>
-              {car.brand} {car.model}
-            </h2>
-            <span className="badge">
-              {BodyTypeLabels[car.bodyType] ?? 'Inny'}
-            </span>
-          </div>
+    <section className="container py-4">
+      <div className="d-flex justify-content-between align-items-center mb-4">
+        <h1 className="mb-0">
+          {car.brand} {car.model}
+        </h1>
+        {user && (
+          <button
+            type="button"
+            className={
+              isFavorite ? "btn btn-warning" : "btn btn-outline-warning"
+            }
+            onClick={() => toggleFavorite(user.id, car.id)}
+          >
+            {isFavorite ? "Ulubiony" : "Dodaj do ulubionych"}
+          </button>
+        )}
+      </div>
 
-          <div className="details-actions">
-            <button
-              type="button"
-              className={
-                isFavorite
-                  ? 'btn favorite-button active-favorite'
-                  : 'btn favorite-button'
-              }
-              onClick={() => {
-                if (user) {
-                  toggleFavorite(user.id, car.id);
-                }
-              }}
-            >
-              {isFavorite ? 'Ulubiony' : 'Ulubione'}
-            </button>
-            <Link to={`/cars/${car.id}/edit`} className="btn btn-secondary">
-              Edytuj
-            </Link>
-            {isAdmin && (
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={handleDelete}
-              >
-                Usuń
-              </button>
-            )}
-          </div>
+      {deletePhotoMutation.isError && (
+        <p className="alert alert-danger">
+          {deletePhotoMutation.error.message}
+        </p>
+      )}
+
+      {mainPhoto ? (
+        <div className="mb-4">
+          <img
+            className="img-fluid rounded shadow-sm"
+            src={mainPhoto.url}
+            alt={`${car.brand} ${car.model}`}
+            style={{
+              maxHeight: "420px",
+              objectFit: "cover",
+              width: "100%",
+            }}
+          />
         </div>
-
-        <div className="details-grid">
-          <div className="detail-item">
-            <span className="detail-label">Identyfikator:</span>
-            <span className="detail-value">{car.id}</span>
-          </div>
-          <div className="detail-item">
-            <span className="detail-label">Marka:</span>
-            <span className="detail-value">{car.brand}</span>
-          </div>
-          <div className="detail-item">
-            <span className="detail-label">Model:</span>
-            <span className="detail-value">{car.model}</span>
-          </div>
-          <div className="detail-item">
-            <span className="detail-label">Liczba drzwi:</span>
-            <span className="detail-value">{car.doorsNumber}</span>
-          </div>
-          <div className="detail-item">
-            <span className="detail-label">Pojemność bagażnika:</span>
-            <span className="detail-value">{car.luggageCapacity} l</span>
-          </div>
-          <div className="detail-item">
-            <span className="detail-label">Pojemność silnika:</span>
-            <span className="detail-value">{car.engineCapacity} cm³</span>
-          </div>
-          <div className="detail-item">
-            <span className="detail-label">Rodzaj paliwa:</span>
-            <span className="detail-value">
-              {FuelTypeLabels[car.fuelType] ?? car.fuelType}
-            </span>
-          </div>
-          <div className="detail-item">
-            <span className="detail-label">Data produkcji:</span>
-            <span className="detail-value">{formattedDate}</span>
-          </div>
-          <div className="detail-item">
-            <span className="detail-label">Średnie spalanie:</span>
-            <span className="detail-value">{car.averageFuelConsumption} l/100km</span>
-          </div>
-          <div className="detail-item">
-            <span className="detail-label">Typ nadwozia:</span>
-            <span className="detail-value">
-              {BodyTypeLabels[car.bodyType] ?? car.bodyType}
-            </span>
-          </div>
+      ) : (
+        <div className="border rounded p-5 text-center bg-light mb-4">
+          Brak zdjęcia
         </div>
+      )}
 
-        {car.features && car.features.length > 0 && (
-          <div style={{ marginTop: '1.5rem' }}>
-            <h3>Wyposażenie</h3>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
+      <div className="card mb-4 shadow-sm">
+        <div className="card-body">
+          <h2 className="h5 mb-3">Dane samochodu</h2>
+          <dl className="row mb-0">
+            <dt className="col-sm-5">Marka</dt>
+            <dd className="col-sm-7">{car.brand}</dd>
+
+            <dt className="col-sm-5">Model</dt>
+            <dd className="col-sm-7">{car.model}</dd>
+
+            <dt className="col-sm-5">Liczba drzwi</dt>
+            <dd className="col-sm-7">{car.doorsNumber}</dd>
+
+            <dt className="col-sm-5">Pojemność bagażnika</dt>
+            <dd className="col-sm-7">{car.luggageCapacity} l</dd>
+
+            <dt className="col-sm-5">Pojemność silnika</dt>
+            <dd className="col-sm-7">{car.engineCapacity} cm³</dd>
+
+            <dt className="col-sm-5">Rodzaj paliwa</dt>
+            <dd className="col-sm-7">
+              {fuelTypeNames[car.fuelType] ?? "Nieznany"}
+            </dd>
+
+            <dt className="col-sm-5">Data produkcji</dt>
+            <dd className="col-sm-7">{car.productionDate ? car.productionDate.substring(0, 10) : "-"}</dd>
+
+            <dt className="col-sm-5">Średnie spalanie</dt>
+            <dd className="col-sm-7">{car.averageFuelConsumption} l/100 km</dd>
+
+            <dt className="col-sm-5">Typ nadwozia</dt>
+            <dd className="col-sm-7">
+              {bodyTypeNames[car.bodyType] ?? "Nieznany"}
+            </dd>
+          </dl>
+        </div>
+      </div>
+
+      <div className="card mb-4 shadow-sm">
+        <div className="card-body">
+          <h2 className="h5 mb-3">Wyposażenie</h2>
+          {car.features.length === 0 ? (
+            <p className="mb-0 text-muted">Brak przypisanego wyposażenia.</p>
+          ) : (
+            <div className="d-flex flex-wrap gap-2">
               {car.features.map((feature) => (
                 <span
+                  className="badge bg-secondary p-2"
                   key={feature.id}
-                  className="badge"
-                  style={{ background: '#e0e7ff', color: '#3730a3', padding: '0.4rem 0.8rem', borderRadius: '4px' }}
                 >
                   {feature.name}
                 </span>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
+      </div>
 
-        {car.photos && car.photos.length > 0 && (
-          <div style={{ marginTop: '1.5rem' }}>
-            <h3>Zdjęcia pojazdu</h3>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginTop: '0.5rem' }}>
+      <div className="card mb-4 shadow-sm">
+        <div className="card-body">
+          <h2 className="h5 mb-3">Galeria zdjęć</h2>
+          {car.photos.length === 0 ? (
+            <p className="mb-0 text-muted">Brak zdjęć samochodu.</p>
+          ) : (
+            <div className="row g-3">
               {car.photos.map((photo) => (
                 <div
+                  className="col-6 col-md-4 col-lg-3"
                   key={photo.id}
-                  style={{
-                    position: 'relative',
-                    border: photo.isMain ? '2px solid #2563eb' : '1px solid #e2e8f0',
-                    borderRadius: '6px',
-                    overflow: 'hidden'
-                  }}
                 >
-                  <img
-                    src={photo.url}
-                    alt="Zdjęcie samochodu"
-                    style={{ width: '200px', height: '140px', objectFit: 'cover', display: 'block' }}
-                  />
-                  {photo.isMain && (
-                    <span
+                  <div className="card h-100 shadow-sm">
+                    <img
+                      className="card-img-top"
+                      src={photo.url}
+                      alt={`Zdjęcie ${car.brand} ${car.model}`}
                       style={{
-                        position: 'absolute',
-                        top: 4,
-                        left: 4,
-                        background: '#2563eb',
-                        color: '#fff',
-                        fontSize: '11px',
-                        padding: '2px 6px',
-                        borderRadius: '3px'
+                        height: "150px",
+                        objectFit: "cover",
                       }}
-                    >
-                      Główne
-                    </span>
-                  )}
+                    />
+                    <div className="card-body p-2">
+                      {photo.isMain && (
+                        <span className="badge bg-primary mb-2 d-block text-center">
+                          Główne
+                        </span>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger w-100"
+                          disabled={deletePhotoMutation.isPending}
+                          onClick={() => handleDeletePhoto(photo.id)}
+                        >
+                          Usuń
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>
-          </div>
-        )}
-
-        <div className="details-footer">
-          <Link to="/cars" className="btn btn-outline">
-            &larr; Wróć do listy samochodów
-          </Link>
+          )}
         </div>
       </div>
-    </div>
+
+      <CarPhotoUpload carId={car.id} />
+
+      <div className="d-flex gap-2 mt-4">
+        <Link className="btn btn-primary" to={`/cars/${car.id}/edit`}>
+          Edytuj
+        </Link>
+        <Link className="btn btn-secondary" to="/cars">
+          Wróć do listy
+        </Link>
+      </div>
+    </section>
   );
 }

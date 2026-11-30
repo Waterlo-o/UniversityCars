@@ -1,16 +1,23 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
-import axios from 'axios';
-import type { Car } from '../models/Car';
-import { getCars, deleteCar } from '../services/carService';
-import { useCarUiStore } from '../store/useCarUiStore';
-import { useAuthStore } from '../store/useAuthStore';
-import CarCard from '../components/CarCard';
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router";
+import CarCard from "../components/CarCard";
+import { deleteCar, getCars } from "../services/carService";
+import { useCarUiStore } from "../store/useCarUiStore";
+import { useAuthStore } from "../store/useAuthStore";
+import { queryKeys } from "../queries/queryKeys";
 
 export default function CarsPage() {
-  const [cars, setCars] = useState<Car[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+
+  const {
+    data: cars = [],
+    isPending,
+    isError,
+    error,
+  } = useQuery({
+    queryKey: queryKeys.cars,
+    queryFn: ({ signal }) => getCars(signal),
+  });
 
   const user = useAuthStore((state) => state.user);
 
@@ -20,148 +27,116 @@ export default function CarsPage() {
   const setShowFavoritesOnly = useCarUiStore(
     (state) => state.setShowFavoritesOnly,
   );
-
   const favoriteCarIdsByUser = useCarUiStore(
     (state) => state.favoriteCarIdsByUser,
   );
-  const favoriteCarIds = user
-    ? favoriteCarIdsByUser[user.id] ?? []
-    : [];
-
   const removeFavorite = useCarUiStore((state) => state.removeFavorite);
 
-  useEffect(() => {
-    const controller = new AbortController();
+  const favoriteCarIds = user ? (favoriteCarIdsByUser[user.id] ?? []) : [];
 
-    async function loadCars() {
-      try {
-        setIsLoading(true);
-        setError(null);
-
-        const loadedCars = await getCars(controller.signal);
-        setCars(loadedCars);
-      } catch (caughtError) {
-        if (axios.isCancel(caughtError)) {
-          return;
-        }
-
-        if (caughtError instanceof Error) {
-          setError(caughtError.message);
-        } else {
-          setError('Wystapil nieznany blad.');
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    loadCars();
-
-    return () => {
-      controller.abort();
-    };
-  }, []);
-
-  async function handleDelete(id: string) {
-    const confirmed = window.confirm('Czy na pewno chcesz usunąć ten samochód?');
-    if (!confirmed) {
-      return;
-    }
-
-    try {
-      await deleteCar(id);
+  const deleteMutation = useMutation({
+    mutationFn: deleteCar,
+    onSuccess: (_data, deletedCarId) => {
       if (user) {
-        removeFavorite(user.id, id);
+        removeFavorite(user.id, deletedCarId);
       }
-      setCars((currentCars) => currentCars.filter((car) => car.id !== id));
-    } catch (caughtError) {
-      alert(
-        caughtError instanceof Error
-          ? caughtError.message
-          : 'Błąd podczas usuwania samochodu',
-      );
-    }
-  }
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.cars,
+      });
+    },
+  });
 
   const normalizedSearch = searchTerm.trim().toLowerCase();
-
   const visibleCars = cars.filter((car) => {
     const matchesSearch =
       car.brand.toLowerCase().includes(normalizedSearch) ||
       car.model.toLowerCase().includes(normalizedSearch);
-
-    const matchesFavorite =
-      !showFavoritesOnly || favoriteCarIds.includes(car.id);
-
+    const matchesFavorite = !showFavoritesOnly || favoriteCarIds.includes(car.id);
     return matchesSearch && matchesFavorite;
   });
 
+  function handleDelete(id: string) {
+    const confirmed = window.confirm(
+      "Czy na pewno chcesz usunąć ten samochód?",
+    );
+    if (!confirmed) {
+      return;
+    }
+    deleteMutation.mutate(id);
+  }
+
+  if (isPending) {
+    return (
+      <div className="container py-4">
+        <p className="alert alert-info">Ładowanie samochodów...</p>
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <section className="container py-4">
+        <h1 className="mb-3">Samochody</h1>
+        <p className="alert alert-danger">{error.message}</p>
+      </section>
+    );
+  }
+
   return (
-    <div className="page-container">
-      <div className="page-header">
+    <section className="container py-4">
+      <div className="d-flex justify-content-between align-items-center mb-4">
         <div>
-          <h2>Lista samochodów</h2>
-          <p className="subtitle">Liczba pojazdów: {cars.length}</p>
+          <h1 className="mb-0">Samochody</h1>
+          <p className="text-muted mb-0">Wyświetlono: {visibleCars.length} z {cars.length}</p>
         </div>
         <Link to="/cars/new" className="btn btn-primary">
           + Dodaj samochód
         </Link>
       </div>
 
-      <div className="cars-toolbar">
-        <input
-          type="search"
-          placeholder="Szukaj po marce lub modelu..."
-          value={searchTerm}
-          onChange={(event) => setSearchTerm(event.target.value)}
-        />
+      {deleteMutation.isError && (
+        <p className="alert alert-danger">{deleteMutation.error.message}</p>
+      )}
 
-        <label className="favorite-filter">
-          <input
-            type="checkbox"
-            checked={showFavoritesOnly}
-            onChange={(event) => setShowFavoritesOnly(event.target.checked)}
-          />
-          Tylko ulubione
-        </label>
+      <div className="card p-3 mb-4">
+        <div className="row g-3 align-items-center">
+          <div className="col-md-8">
+            <input
+              type="search"
+              className="form-control"
+              placeholder="Szukaj po marce lub modelu..."
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+            />
+          </div>
+          <div className="col-md-4">
+            <div className="form-check">
+              <input
+                className="form-check-input"
+                type="checkbox"
+                id="favoriteFilter"
+                checked={showFavoritesOnly}
+                onChange={(event) => setShowFavoritesOnly(event.target.checked)}
+              />
+              <label className="form-check-label" htmlFor="favoriteFilter">
+                Tylko ulubione
+              </label>
+            </div>
+          </div>
+        </div>
       </div>
 
-      {isLoading && (
-        <div className="status-box loading">
-          <p>Ładowanie danych o samochodach...</p>
-        </div>
-      )}
-
-      {error && !isLoading && (
-        <div className="status-box error">
-          <p>Wystąpił błąd: {error}</p>
-        </div>
-      )}
-
-      {!isLoading && !error && cars.length === 0 && (
-        <div className="status-box empty">
-          <p>Brak samochodów w bazie danych.</p>
-          <Link to="/cars/new" className="btn btn-primary">
-            Dodaj pierwszy samochód
-          </Link>
-        </div>
-      )}
-
-      {!isLoading && !error && cars.length > 0 && visibleCars.length === 0 && (
-        <div className="status-box empty">
-          <p>Brak samochodów spełniających wybrane kryteria.</p>
-        </div>
-      )}
-
-      {!isLoading && !error && visibleCars.length > 0 && (
-        <div className="cars-grid">
+      {visibleCars.length === 0 ? (
+        <p className="alert alert-secondary">Brak samochodów spełniających kryteria.</p>
+      ) : (
+        <div className="row g-4">
           {visibleCars.map((car) => (
-            <CarCard key={car.id} car={car} onDelete={handleDelete} />
+            <div className="col-md-6 col-lg-4" key={car.id}>
+              <CarCard car={car} onDelete={handleDelete} />
+            </div>
           ))}
         </div>
       )}
-    </div>
+    </section>
   );
 }

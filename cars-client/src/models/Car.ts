@@ -1,13 +1,5 @@
-export interface CarPhotoDto {
-  id: string;
-  url: string;
-  isMain: boolean;
-}
-
-export interface FeatureDto {
-  id: string;
-  name: string;
-}
+import type { CarPhoto } from './CarPhoto';
+import type { Feature } from './Feature';
 
 export interface Car {
   id: string;
@@ -20,8 +12,8 @@ export interface Car {
   productionDate: string;
   averageFuelConsumption: number;
   bodyType: number;
-  photos?: CarPhotoDto[];
-  features?: FeatureDto[];
+  photos: CarPhoto[];
+  features: Feature[];
 }
 
 export type NewCar = Omit<Car, 'id'>;
@@ -41,3 +33,6 @@ export const BodyTypeLabels: Record<number, string> = {
   3: 'SUV',
   4: 'Roadster',
 };
+
+export const fuelTypeNames = FuelTypeLabels;
+export const bodyTypeNames = BodyTypeLabels;
