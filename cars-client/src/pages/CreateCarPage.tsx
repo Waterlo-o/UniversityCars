@@ -37,7 +37,7 @@ export default function CreateCarPage() {
     mutationFn: createCar,
     onSuccess: (createdCar) => {
       queryClient.invalidateQueries({
-        queryKey: queryKeys.cars,
+        queryKey: queryKeys.carsAll,
       });
       navigate(`/cars/${createdCar.id}`);
     },

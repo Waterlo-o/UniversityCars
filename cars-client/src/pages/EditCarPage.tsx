@@ -76,7 +76,7 @@ export default function EditCarPage() {
     mutationFn: (values: CarFormValues) => updateCar(carId, values),
     onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: queryKeys.cars,
+        queryKey: queryKeys.carsAll,
       });
       queryClient.invalidateQueries({
         queryKey: queryKeys.car(carId),
